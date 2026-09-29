@@ -1,10 +1,11 @@
-name: Build JavaFX Application
+name: Build Rust Application
 
 on:
   push:
     branches:
       - master
       - dev
+      - rust-dev
   pull_request:
     branches:
       - master
@@ -16,55 +17,20 @@ concurrency:
 
 jobs:
   build:
-    runs-on: windows-latest
-    timeout-minutes: 20
-
-    steps:
-      # Checkout the repository
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      # Установим OpenJDK
-      - name: Set up JDK 21
-        uses: actions/setup-java@v4
-        with:
-          java-version: '21'
-          distribution: 'temurin'
-          cache: 'maven'
-
-      # Установим dependencies и соберём проект
-      - name: Build with Maven
-        run: mvn -B clean install
-
-      # Загрузка собранного JAR релиза (glob вместо версии — не сломается при бампе версии в pom.xml)
-      - name: Upload JAR artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: NotepadM-artifact
-          path: target/NotepadM-*.jar
-
-  # Портативные самодостаточные сборки (JDK 21 вшит внутрь — пользователю
-  # не нужен установленный Java) для каждой ОС через jpackage --type app-image:
-  # папка с готовым к запуску исполняемым файлом, без мастера установки —
-  # распаковал архив и сразу нажал на NotepadM(.exe).
-  package-installers:
-    name: Native build (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
         include:
           - os: windows-latest
-            jpackage-type: app-image
-            artifact-name: NotepadM-windows-portable
-            dist-glob: target/dist/NotepadM
+            artifact_name: notepadm.exe
+            asset_name: NotepadM-windows
           - os: macos-latest
-            jpackage-type: dmg
-            artifact-name: NotepadM-macos-installer
-            dist-glob: target/dist/*.dmg
+            artifact_name: notepadm
+            asset_name: NotepadM-macos
           - os: ubuntu-latest
-            jpackage-type: app-image
-            artifact-name: NotepadM-linux-portable
-            dist-glob: target/dist/NotepadM
+            artifact_name: notepadm
+            asset_name: NotepadM-linux
+
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
 
@@ -72,53 +38,87 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up JDK 21
-        uses: actions/setup-java@v4
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
         with:
-          java-version: '21'
-          distribution: 'temurin'
-          cache: 'maven'
+          components: clippy
 
-      # Собирает shaded jar (target/NotepadM-1.0-SNAPSHOT.jar) — его же использует jpackage как вход
-      - name: Build with Maven
-        run: mvn -B clean install
+      - name: Cache cargo registry and build artifacts
+        uses: Swatinem/rust-cache@v2
 
-      # jpackage (входит в JDK 21) упаковывает jar + JRE в нативный формат под текущую ОС:
-      # переносимый app-image (папка с исполняемым файлом, без мастера установки)
-      # на Windows и Linux, .dmg (стандартный способ распространения на macOS) на macOS
-      - name: Build native installer with jpackage
-        shell: bash
+      # eframe (winit/glow) и rfd (нативные диалоги) на Linux требуют системных
+      # GTK/X11-библиотек, которых нет на голом ubuntu-latest раннере.
+      - name: Install Linux GUI dependencies
+        if: matrix.os == 'ubuntu-latest'
         run: |
-          # отдельный staging-каталог только с jar-ом: --input не должен пересекаться
-          # с --dest (target/dist), иначе jpackage рекурсивно копирует сам себя
-          mkdir -p target/jpackage-input target/dist
-          cp target/NotepadM-1.0-SNAPSHOT.jar target/jpackage-input/
+          sudo apt-get update
+          sudo apt-get install -y \
+            libgtk-3-dev \
+            libxcb-render0-dev \
+            libxcb-shape0-dev \
+            libxcb-xfixes0-dev \
+            libxkbcommon-dev \
+            libssl-dev
 
-          case "${{ matrix.os }}" in
-            windows-latest)
-              ICON_ARGS=(--icon src/main/resources/images/NotepadM.ICO)
-              ;;
-            macos-latest)
-              ICON_ARGS=(--icon src/main/resources/images/NotepadM.icns)
-              ;;
-            ubuntu-latest)
-              ICON_ARGS=(--icon src/main/resources/images/NotepadM-256.png)
-              ;;
-          esac
+      - name: Run clippy
+        run: cargo clippy --all-targets -- -D warnings
 
-          jpackage \
-            --input target/jpackage-input \
-            --name NotepadM \
-            --main-jar NotepadM-1.0-SNAPSHOT.jar \
-            --main-class ru.filive.Launcher \
-            --app-version 1.0.0 \
-            --vendor "Marat Shalmanov" \
-            --dest target/dist \
-            --type ${{ matrix.jpackage-type }} \
-            "${ICON_ARGS[@]}"
+      - name: Run tests
+        run: cargo test --release
 
-      - name: Upload installer artifact
+      - name: Build release binary
+        run: cargo build --release
+
+      # На Windows иконка встраивается прямо в notepadm.exe через build.rs
+      # (winres + assets/NotepadM.ico) — отдельной сборки не требует.
+
+      # На macOS у голого Mach-O бинаря своей иконки не бывает: её показывает
+      # только .app-бандл, поэтому оборачиваем портативный бинарь в NotepadM.app
+      # с Info.plist и NotepadM.icns.
+      - name: Assemble macOS .app bundle
+        if: matrix.os == 'macos-latest'
+        run: |
+          set -euo pipefail
+          APP=target/release/NotepadM.app
+          mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+          cp target/release/notepadm "$APP/Contents/MacOS/notepadm"
+          cp packaging/macos/Info.plist "$APP/Contents/Info.plist"
+          cp assets/NotepadM.icns "$APP/Contents/Resources/NotepadM.icns"
+          chmod +x "$APP/Contents/MacOS/notepadm"
+
+      # На Linux иконку исполняемого файла показывает не сам ELF, а связка
+      # .desktop-файла с иконкой в теме — кладём их рядом с бинарём для
+      # ручной установки в ~/.local/share (см. комментарий в notepadm.desktop).
+      - name: Assemble Linux desktop integration files
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          set -euo pipefail
+          cp packaging/linux/notepadm.desktop target/release/notepadm.desktop
+          cp assets/NotepadM-256.png target/release/notepadm.png
+
+      - name: Upload Windows binary
+        if: matrix.os == 'windows-latest'
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.artifact-name }}
-          path: ${{ matrix.dist-glob }}
+          name: ${{ matrix.asset_name }}
+          path: target/release/${{ matrix.artifact_name }}
+          if-no-files-found: error
+
+      - name: Upload macOS app bundle
+        if: matrix.os == 'macos-latest'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset_name }}
+          path: target/release/NotepadM.app
+          if-no-files-found: error
+
+      - name: Upload Linux binary with desktop integration
+        if: matrix.os == 'ubuntu-latest'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset_name }}
+          path: |
+            target/release/${{ matrix.artifact_name }}
+            target/release/notepadm.desktop
+            target/release/notepadm.png
+          if-no-files-found: error

@@ -1,0 +1,34 @@
+[package]
+name = "notepadm"
+version = "1.0.0"
+edition = "2021"
+authors = ["Marat Shalmanov"]
+description = "NotepadM - учебный текстовый редактор (порт с JavaFX на Rust/egui)"
+license = "GPL-2.0-or-later"
+build = "build.rs"
+
+[[bin]]
+name = "notepadm"
+path = "src/main.rs"
+
+[dependencies]
+eframe = { version = "0.29", default-features = false, features = ["default_fonts", "glow", "persistence"] }
+egui = "0.29"
+egui_extras = { version = "0.29", features = ["image"] }
+image = { version = "0.25", default-features = false, features = ["png"] }
+fancy-regex = "0.13"
+rfd = "0.15"
+arboard = "3"
+
+# Встраивает NotepadM.ico в PE-ресурсы notepadm.exe, чтобы иконка была видна
+# в Проводнике/панели задач — на macOS/Linux у голого исполняемого файла своей
+# иконки не бывает в принципе, там она приходит из .app-бандла/.desktop-файла
+# (см. packaging/).
+[target.'cfg(windows)'.build-dependencies]
+winres = "0.1"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true

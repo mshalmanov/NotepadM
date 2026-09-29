@@ -1,0 +1,14 @@
+# Чтобы иконка появилась в меню приложений:
+#   mkdir -p ~/.local/share/applications ~/.local/share/icons/hicolor/256x256/apps
+#   cp notepadm.desktop ~/.local/share/applications/
+#   cp notepadm.png ~/.local/share/icons/hicolor/256x256/apps/notepadm.png
+#   update-desktop-database ~/.local/share/applications 2>/dev/null || true
+[Desktop Entry]
+Type=Application
+Name=NotepadM
+Comment=Simple text editor with syntax highlighting
+Exec=notepadm %f
+Icon=notepadm
+Terminal=false
+Categories=Utility;TextEditor;
+MimeType=text/plain;
