@@ -2,6 +2,11 @@
 // ограничения JDK-лаунчера на классы, наследующие `javafx.application.Application`
 // без module-path — в Rust/eframe этого ограничения нет, поэтому один `main()`.
 
+// Windows-бинарники Rust по умолчанию линкуются с subsystem `console`, из-за
+// чего перед GUI-окном мелькает окно cmd. В debug оставляем консоль (видны
+// println!/dbg!), в release переключаемся на `windows`, чтобы она не показывалась.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 mod app;
 mod colors;
 mod syntax;

@@ -9,6 +9,9 @@ use crate::tab::TabContent;
 use crate::text_utils::{byte_to_char_index, char_index_to_byte};
 
 const MONOSPACE_SIZE: f32 = 15.0;
+/// Родной размер значков в `assets/` и стандарт панелей редакторов вроде Notepad++.
+const TOOLBAR_ICON_SIZE: f32 = 16.0;
+const MENU_WIDTH: f32 = 180.0;
 const CONFIRM_WINDOW_ID: &str = "confirm_close_window";
 
 enum ConfirmContext {
@@ -232,7 +235,7 @@ impl NotepadMApp {
 
     fn cut(&mut self) {
         if let Some(tab) = self.current_tab_mut() {
-            let sel = tab.selection.clone();
+            let sel = tab.safe_selection();
             if sel.start < sel.end {
                 let selected = tab.content[sel.clone()].to_string();
                 if let Ok(mut clipboard) = arboard::Clipboard::new() {
@@ -246,7 +249,7 @@ impl NotepadMApp {
 
     fn copy(&mut self) {
         if let Some(tab) = self.current_tab() {
-            let sel = tab.selection.clone();
+            let sel = tab.safe_selection();
             if sel.start < sel.end {
                 let selected = tab.content[sel].to_string();
                 if let Ok(mut clipboard) = arboard::Clipboard::new() {
@@ -266,7 +269,7 @@ impl NotepadMApp {
     fn paste(&mut self) {
         let clip = arboard::Clipboard::new().ok().and_then(|mut c| c.get_text().ok());
         if let (Some(clip), Some(tab)) = (clip, self.current_tab_mut()) {
-            let sel = tab.selection.clone();
+            let sel = tab.safe_selection();
             tab.content.replace_range(sel.start..sel.end, &clip);
             let new_pos = sel.start + clip.len();
             tab.pending_selection = Some((new_pos, new_pos));
@@ -288,7 +291,7 @@ impl NotepadMApp {
     /// Аналог `onFindAction`.
     fn open_find_replace(&mut self) {
         if let Some(tab) = self.current_tab() {
-            let sel = tab.selection.clone();
+            let sel = tab.safe_selection();
             if sel.start < sel.end {
                 self.find_text = tab.content[sel].to_string();
             }
@@ -320,7 +323,7 @@ impl NotepadMApp {
             (haystack_owned.as_str(), needle_owned.as_str())
         };
 
-        let from = tab.selection.end.min(haystack.len());
+        let from = tab.safe_selection().end;
         let found = haystack[from..]
             .find(needle)
             .map(|p| p + from)
@@ -347,7 +350,7 @@ impl NotepadMApp {
             return;
         }
         if let Some(tab) = self.current_tab_mut() {
-            let sel = tab.selection.clone();
+            let sel = tab.safe_selection();
             let selected = &tab.content[sel.clone()];
             let matches_selection = if match_case {
                 selected == needle
@@ -415,58 +418,49 @@ impl NotepadMApp {
         egui::TopBottomPanel::top("menu_bar").show(ctx, |ui| {
             egui::menu::bar(ui, |ui| {
                 ui.menu_button("File", |ui| {
-                    if ui.button("New").clicked() {
+                    ui.set_min_width(MENU_WIDTH);
+                    if menu_item(ui, "New", "Ctrl+N") {
                         self.new_tab();
-                        ui.close_menu();
                     }
-                    if ui.button("Open").clicked() {
+                    if menu_item(ui, "Open...", "Ctrl+O") {
                         self.open_file();
-                        ui.close_menu();
                     }
-                    if ui.button("Save").clicked() {
+                    if menu_item(ui, "Save", "Ctrl+S") {
                         self.save_current();
-                        ui.close_menu();
                     }
                     ui.separator();
-                    if ui.button("Exit").clicked() {
+                    if menu_item(ui, "Exit", "") {
                         self.request_exit();
-                        ui.close_menu();
                     }
                 });
 
                 ui.menu_button("Edit", |ui| {
-                    if ui.button("Undo").clicked() {
+                    ui.set_min_width(MENU_WIDTH);
+                    if menu_item(ui, "Undo", "Ctrl+Z") {
                         self.undo();
-                        ui.close_menu();
                     }
-                    if ui.button("Redo").clicked() {
+                    if menu_item(ui, "Redo", "Ctrl+Y") {
                         self.redo();
-                        ui.close_menu();
                     }
                     ui.separator();
-                    if ui.button("Cut").clicked() {
+                    if menu_item(ui, "Cut", "Ctrl+X") {
                         self.cut();
-                        ui.close_menu();
                     }
-                    if ui.button("Copy").clicked() {
+                    if menu_item(ui, "Copy", "Ctrl+C") {
                         self.copy();
-                        ui.close_menu();
                     }
-                    if ui.button("Paste").clicked() {
+                    if menu_item(ui, "Paste", "Ctrl+V") {
                         self.paste();
-                        ui.close_menu();
                     }
                     ui.separator();
-                    if ui.button("Find/Replace...  Ctrl+F").clicked() {
+                    if menu_item(ui, "Find/Replace...", "Ctrl+F") {
                         self.open_find_replace();
-                        ui.close_menu();
                     }
                 });
 
                 ui.menu_button("Help", |ui| {
-                    if ui.button("About").clicked() {
+                    if menu_item(ui, "About", "") {
                         self.about_open = true;
-                        ui.close_menu();
                     }
                 });
             });
@@ -476,35 +470,43 @@ impl NotepadMApp {
     fn draw_toolbar(&mut self, ctx: &egui::Context) {
         egui::TopBottomPanel::top("toolbar").show(ctx, |ui| {
             ui.horizontal(|ui| {
-                if icon_button(ui, egui::include_image!("../assets/New.png"), "New").clicked() {
+                ui.spacing_mut().item_spacing.x = 2.0;
+                ui.spacing_mut().button_padding = egui::vec2(4.0, 4.0);
+
+                if icon_button(ui, egui::include_image!("../assets/New.png"), "New (Ctrl+N)").clicked() {
                     self.new_tab();
                 }
-                if icon_button(ui, egui::include_image!("../assets/Open.png"), "Open").clicked() {
+                if icon_button(ui, egui::include_image!("../assets/Open.png"), "Open (Ctrl+O)").clicked() {
                     self.open_file();
                 }
-                if icon_button(ui, egui::include_image!("../assets/Save.png"), "Save").clicked() {
+                if icon_button(ui, egui::include_image!("../assets/Save.png"), "Save (Ctrl+S)").clicked() {
                     self.save_current();
                 }
-                if icon_button(ui, egui::include_image!("../assets/Undo.png"), "Undo").clicked() {
+                ui.separator();
+                if icon_button(ui, egui::include_image!("../assets/Undo.png"), "Undo (Ctrl+Z)").clicked() {
                     self.undo();
                 }
-                if icon_button(ui, egui::include_image!("../assets/Cut.png"), "Cut").clicked() {
+                ui.separator();
+                if icon_button(ui, egui::include_image!("../assets/Cut.png"), "Cut (Ctrl+X)").clicked() {
                     self.cut();
                 }
-                if icon_button(ui, egui::include_image!("../assets/Copy.png"), "Copy").clicked() {
+                if icon_button(ui, egui::include_image!("../assets/Copy.png"), "Copy (Ctrl+C)").clicked() {
                     self.copy();
                 }
-                if icon_button(ui, egui::include_image!("../assets/Paste.png"), "Paste").clicked() {
+                if icon_button(ui, egui::include_image!("../assets/Paste.png"), "Paste (Ctrl+V)").clicked() {
                     self.paste();
                 }
-                if icon_button(ui, egui::include_image!("../assets/Find.png"), "Find/Replace").clicked() {
+                ui.separator();
+                if icon_button(ui, egui::include_image!("../assets/Find.png"), "Find/Replace (Ctrl+F)").clicked() {
                     self.open_find_replace();
                 }
-                // Кнопки форматирования — как в оригинале, пока ничего не делают:
-                // нет rich-text редактора, только подсветка синтаксиса обычного текста.
-                icon_button(ui, egui::include_image!("../assets/Text_bold.png"), "Bold");
-                icon_button(ui, egui::include_image!("../assets/Text_italics.png"), "Italic");
-                icon_button(ui, egui::include_image!("../assets/Text_underline.png"), "Underline");
+                ui.separator();
+                // Кнопки форматирования из оригинала: rich-text редактора нет, поэтому неактивны.
+                ui.add_enabled_ui(false, |ui| {
+                    icon_button(ui, egui::include_image!("../assets/Text_bold.png"), "Bold");
+                    icon_button(ui, egui::include_image!("../assets/Text_italics.png"), "Italic");
+                    icon_button(ui, egui::include_image!("../assets/Text_underline.png"), "Underline");
+                });
             });
         });
     }
@@ -792,9 +794,22 @@ impl eframe::App for NotepadMApp {
             self.request_exit();
         }
 
-        let ctrl_f = ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::F));
-        if ctrl_f {
-            self.open_find_replace();
+        // Ctrl+Z/Y/X/C/V обрабатывает сам TextEdit; здесь только команды приложения.
+        // Пока открыт вопрос о сохранении, они не действуют.
+        if self.pending_confirm.is_none() {
+            let pressed = |key| ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, key));
+            if pressed(egui::Key::N) {
+                self.new_tab();
+            }
+            if pressed(egui::Key::O) {
+                self.open_file();
+            }
+            if pressed(egui::Key::S) {
+                self.save_current();
+            }
+            if pressed(egui::Key::F) {
+                self.open_find_replace();
+            }
         }
 
         self.draw_menu_bar(ctx);
@@ -815,8 +830,17 @@ impl eframe::App for NotepadMApp {
 }
 
 fn icon_button(ui: &mut egui::Ui, image: egui::ImageSource<'_>, tooltip: &str) -> egui::Response {
-    let response = ui.add(egui::ImageButton::new(image.clone()));
-    response.on_hover_text(tooltip)
+    let image = egui::Image::new(image).fit_to_exact_size(egui::Vec2::splat(TOOLBAR_ICON_SIZE));
+    ui.add(egui::Button::image(image)).on_hover_text(tooltip)
+}
+
+/// Пункт меню с подсказкой горячей клавиши; при клике закрывает меню.
+fn menu_item(ui: &mut egui::Ui, label: &str, shortcut: &str) -> bool {
+    let clicked = ui.add(egui::Button::new(label).shortcut_text(shortcut)).clicked();
+    if clicked {
+        ui.close_menu();
+    }
+    clicked
 }
 
 fn apply_pending_selection(ctx: &egui::Context, id: egui::Id, start_char: usize, end_char: usize) {
@@ -954,6 +978,21 @@ mod tests {
         app.replace_all();
         assert_eq!(app.tabs[0].content, "abc");
         assert_eq!(app.find_status, "Phrase not found.");
+    }
+
+    #[test]
+    fn stale_selection_does_not_panic() {
+        // выделение осталось от более длинного текста (например, после Undo)
+        for stale in [3..5, 20..30] {
+            let mut app = app_with_content("привет");
+            app.find_text = "в".to_string();
+            app.replace_text = "В".to_string();
+            app.tabs[0].selection = stale.clone();
+            app.find_next();
+            app.replace_current();
+            app.tabs[0].selection = stale;
+            app.open_find_replace();
+        }
     }
 
     #[test]

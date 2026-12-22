@@ -122,10 +122,16 @@ pub fn build_layout_job(
 
     let mut cursor = 0usize;
     for (range, style) in spans {
-        if range.start < cursor || range.start > text.len() {
+        // Пока подсветка не пересчитана (debounce), диапазоны относятся к старому тексту:
+        // они могут выходить за его конец или попадать в середину многобайтового символа.
+        let end = range.end.min(text.len());
+        if range.start < cursor
+            || range.start >= end
+            || !text.is_char_boundary(range.start)
+            || !text.is_char_boundary(end)
+        {
             continue;
         }
-        let end = range.end.min(text.len());
         if range.start > cursor {
             job.append(
                 &text[cursor..range.start],
@@ -152,4 +158,19 @@ pub fn build_layout_job(
         );
     }
     job
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stale_spans_do_not_panic_on_multibyte_text() {
+        // спаны посчитаны для старого текста, а он с тех пор изменился
+        let spans = [(0..15, Style::Comment), (15..19, Style::Keyword), (40..50, Style::Number)];
+        for text in ["\n// привет", "// приве", "ж", ""] {
+            let job = build_layout_job(text, &spans, FontId::monospace(15.0), Color32::BLACK);
+            assert_eq!(job.text, text, "раскладка должна содержать весь текст без потерь");
+        }
+    }
 }

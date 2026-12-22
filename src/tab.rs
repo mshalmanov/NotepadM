@@ -80,6 +80,19 @@ impl TabContent {
         }
     }
 
+    /// Выделение, безопасное для среза `content`: после Undo/Redo и других правок
+    /// сохранённые смещения могут выходить за конец текста или делить символ пополам.
+    pub fn safe_selection(&self) -> Range<usize> {
+        let floor = |mut i: usize| {
+            i = i.min(self.content.len());
+            while !self.content.is_char_boundary(i) {
+                i -= 1;
+            }
+            i
+        };
+        floor(self.selection.start)..floor(self.selection.end)
+    }
+
     /// "*" перед именем, если есть несохранённые изменения.
     pub fn display_title(&self) -> String {
         if self.dirty {
